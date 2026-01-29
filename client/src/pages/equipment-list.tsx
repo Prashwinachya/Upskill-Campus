@@ -53,6 +53,7 @@ import { EmptyState } from "@/components/empty-state";
 import { useToast } from "@/hooks/use-toast";
 import { apiRequest, queryClient } from "@/lib/queryClient";
 import type { EquipmentWithLocation, Location } from "@shared/schema";
+import { useAuth } from "@/lib/auth";
 
 const equipmentSchema = z.object({
   assetTag: z.string().min(1, "Asset tag is required"),
@@ -73,8 +74,14 @@ export default function EquipmentListPage() {
   const [editingEquipment, setEditingEquipment] = useState<EquipmentWithLocation | null>(null);
   const { toast } = useToast();
 
+  const { canManageEquipment, isOperator, user } = useAuth();
   const { data: equipment, isLoading } = useQuery<EquipmentWithLocation[]>({
     queryKey: ["/api/equipment"],
+  });
+
+  const { data: myAssignedEquipment } = useQuery<EquipmentWithLocation[] | null>({
+    queryKey: ["/api/operators", user?.userId ?? "me", "equipment"],
+    enabled: isOperator && !!user?.userId,
   });
 
   const { data: locations } = useQuery<Location[]>({
@@ -177,7 +184,10 @@ export default function EquipmentListPage() {
     }
   };
 
-  const filteredEquipment = equipment?.filter((eq) => {
+  // If operator, restrict set to assigned equipment only
+  const visibleEquipment = isOperator && myAssignedEquipment ? equipment?.filter(e => myAssignedEquipment.some(a => a.equipmentId === e.equipmentId)) : equipment;
+
+  const filteredEquipment = visibleEquipment?.filter((eq) => {
     const matchesSearch =
       eq.name.toLowerCase().includes(searchQuery.toLowerCase()) ||
       eq.assetTag.toLowerCase().includes(searchQuery.toLowerCase()) ||
@@ -189,14 +199,14 @@ export default function EquipmentListPage() {
   return (
     <div className="p-6 space-y-6">
       <PageHeader
-        title="Equipment"
-        description="Manage and track all industrial equipment"
-        action={
+        title={isOperator ? "My Equipment" : "Equipment"}
+        description={isOperator ? "Equipment assigned to you" : "Manage and track all industrial equipment"}
+        action={canManageEquipment ? (
           <Dialog open={isDialogOpen} onOpenChange={setIsDialogOpen}>
             <DialogTrigger asChild>
               <Button onClick={() => handleOpenDialog()} data-testid="button-add-equipment">
                 <Plus className="mr-2 h-4 w-4" />
-                Add Equipment
+                {editingEquipment ? "Edit Equipment" : "Add Equipment"}
               </Button>
             </DialogTrigger>
             <DialogContent className="max-w-2xl">
@@ -345,7 +355,7 @@ export default function EquipmentListPage() {
               </Form>
             </DialogContent>
           </Dialog>
-        }
+        ) : undefined}
       />
 
       <Card>
@@ -413,17 +423,22 @@ export default function EquipmentListPage() {
                                 View Details
                               </Link>
                             </DropdownMenuItem>
-                            <DropdownMenuItem onClick={() => handleOpenDialog(eq)}>
-                              <Pencil className="mr-2 h-4 w-4" />
-                              Edit
-                            </DropdownMenuItem>
-                            <DropdownMenuItem
-                              onClick={() => deleteMutation.mutate(eq.equipmentId)}
-                              className="text-destructive focus:text-destructive"
-                            >
-                              <Trash2 className="mr-2 h-4 w-4" />
-                              Delete
-                            </DropdownMenuItem>
+                            {canManageEquipment && (
+                              <>
+                                <DropdownMenuItem onClick={() => handleOpenDialog(eq)} data-testid={`menu-edit-${eq.equipmentId}`}>
+                                  <Pencil className="mr-2 h-4 w-4" />
+                                  Edit
+                                </DropdownMenuItem>
+                                <DropdownMenuItem
+                                  onClick={() => deleteMutation.mutate(eq.equipmentId)}
+                                  className="text-destructive focus:text-destructive"
+                                  data-testid={`menu-delete-${eq.equipmentId}`}
+                                >
+                                  <Trash2 className="mr-2 h-4 w-4" />
+                                  Delete
+                                </DropdownMenuItem>
+                              </>
+                            )}
                           </DropdownMenuContent>
                         </DropdownMenu>
                       </TableCell>
@@ -435,10 +450,10 @@ export default function EquipmentListPage() {
           ) : (
             <EmptyState
               icon={Wrench}
-              title="No equipment found"
-              description={searchQuery || statusFilter !== "all" ? "Try adjusting your filters" : "Add your first equipment to get started"}
-              actionLabel={!searchQuery && statusFilter === "all" ? "Add Equipment" : undefined}
-              onAction={!searchQuery && statusFilter === "all" ? () => handleOpenDialog() : undefined}
+              title={isOperator ? "No assigned equipment" : "No equipment found"}
+              description={isOperator ? "You have no equipment assignments." : (searchQuery || statusFilter !== "all" ? "Try adjusting your filters" : "Add your first equipment to get started")}
+              actionLabel={!isOperator && !searchQuery && statusFilter === "all" ? "Add Equipment" : undefined}
+              onAction={!isOperator && !searchQuery && statusFilter === "all" ? () => handleOpenDialog() : undefined}
             />
           )}
         </CardContent>

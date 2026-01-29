@@ -8,6 +8,8 @@ import {
   Users,
   LogOut,
   Settings,
+  Plus,
+  ChevronDown,
 } from "lucide-react";
 import {
   Sidebar,
@@ -20,10 +22,23 @@ import {
   SidebarMenuItem,
   SidebarHeader,
   SidebarFooter,
+  SidebarRail,
+  SidebarInput,
+  SidebarMenuBadge,
+  SidebarGroupAction,
 } from "@/components/ui/sidebar";
 import { useAuth } from "@/lib/auth";
 import { Avatar, AvatarFallback } from "@/components/ui/avatar";
 import { Button } from "@/components/ui/button";
+import { useMemo, useState } from "react";
+import { useQuery } from "@tanstack/react-query";
+
+type DashboardStats = {
+  totalEquipment: number;
+  operationalEquipment: number;
+  openWorkOrders: number;
+  lowStockParts: number;
+};
 
 const mainNavItems = [
   { title: "Dashboard", url: "/", icon: LayoutDashboard },
@@ -39,19 +54,32 @@ const inventoryNavItems = [
 
 export function AppSidebar() {
   const [location] = useLocation();
-  const { user, logout, isAdmin } = useAuth();
+  const { user, logout, isAdmin, isManager, isOperator } = useAuth();
+  const { data: stats } = useQuery<DashboardStats>({ queryKey: ["/api/dashboard/stats"] });
+  const [query, setQuery] = useState("");
+  const [inventoryOpen, setInventoryOpen] = useState(true);
+  const [adminOpen, setAdminOpen] = useState(true);
 
-  const getInitials = (name: string) => {
-    return name
-      .split(" ")
-      .map((n) => n[0])
+  const getInitials = (name?: string | null) => {
+    const safe = (name || "").trim();
+    if (!safe) return "??";
+    return safe
+      .split(/\s+/)
+      .map((n) => n[0] || "")
       .join("")
       .toUpperCase()
       .slice(0, 2);
   };
 
+  const filteredMain = useMemo(() =>
+    mainNavItems.filter((i) => i.title.toLowerCase().includes(query.toLowerCase()))
+  , [query]);
+  const filteredInventory = useMemo(() =>
+    inventoryNavItems.filter((i) => i.title.toLowerCase().includes(query.toLowerCase()))
+  , [query]);
+
   return (
-    <Sidebar>
+    <Sidebar variant="floating" collapsible="icon">
       <SidebarHeader className="border-b border-sidebar-border p-4">
         <div className="flex items-center gap-3">
           <div className="flex h-10 w-10 items-center justify-center rounded-md bg-primary">
@@ -66,70 +94,134 @@ export function AppSidebar() {
             </span>
           </div>
         </div>
+        <div className="mt-3">
+          <SidebarInput
+            value={query}
+            onChange={(e) => setQuery(e.currentTarget.value)}
+            placeholder="Search…"
+          />
+        </div>
       </SidebarHeader>
 
       <SidebarContent>
         <SidebarGroup>
-          <SidebarGroupLabel>Main Menu</SidebarGroupLabel>
+          <SidebarGroupLabel>
+            <div className="flex items-center gap-2">
+              <LayoutDashboard className="h-4 w-4" />
+              <span>Main Menu</span>
+            </div>
+          </SidebarGroupLabel>
           <SidebarGroupContent>
             <SidebarMenu>
-              {mainNavItems.map((item) => (
+              {filteredMain.map((item) => (
                 <SidebarMenuItem key={item.title}>
                   <SidebarMenuButton
                     asChild
                     isActive={location === item.url}
+                    tooltip={item.title}
                     data-testid={`nav-${item.title.toLowerCase().replace(" ", "-")}`}
+                    className="hover-elevate-2 active-elevate-2"
                   >
                     <Link href={item.url}>
                       <item.icon className="h-4 w-4" />
                       <span>{item.title}</span>
                     </Link>
                   </SidebarMenuButton>
+                  {item.title === "Work Orders" && stats && (
+                    <SidebarMenuBadge className="bg-orange-500/10 text-orange-600 dark:text-orange-400">
+                      {stats.openWorkOrders}
+                    </SidebarMenuBadge>
+                  )}
                 </SidebarMenuItem>
               ))}
             </SidebarMenu>
           </SidebarGroupContent>
         </SidebarGroup>
 
-        <SidebarGroup>
-          <SidebarGroupLabel>Inventory</SidebarGroupLabel>
-          <SidebarGroupContent>
-            <SidebarMenu>
-              {inventoryNavItems.map((item) => (
-                <SidebarMenuItem key={item.title}>
-                  <SidebarMenuButton
-                    asChild
-                    isActive={location === item.url}
-                    data-testid={`nav-${item.title.toLowerCase().replace(" ", "-")}`}
-                  >
-                    <Link href={item.url}>
-                      <item.icon className="h-4 w-4" />
-                      <span>{item.title}</span>
-                    </Link>
-                  </SidebarMenuButton>
-                </SidebarMenuItem>
-              ))}
-            </SidebarMenu>
-          </SidebarGroupContent>
-        </SidebarGroup>
-
-        {isAdmin && (
+        {!isOperator && (
           <SidebarGroup>
-            <SidebarGroupLabel>Administration</SidebarGroupLabel>
+            <SidebarGroupLabel>
+              <div className="flex items-center gap-2">
+                <Boxes className="h-4 w-4" />
+                <span>Inventory</span>
+              </div>
+            </SidebarGroupLabel>
+            <SidebarGroupAction onClick={() => setInventoryOpen((v) => !v)}>
+              <ChevronDown className={`transition-transform ${inventoryOpen ? "rotate-0" : "-rotate-90"}`} />
+            </SidebarGroupAction>
             <SidebarGroupContent>
               <SidebarMenu>
-                <SidebarMenuItem>
-                  <SidebarMenuButton
-                    asChild
-                    isActive={location === "/users"}
-                    data-testid="nav-users"
-                  >
-                    <Link href="/users">
-                      <Users className="h-4 w-4" />
-                      <span>Users</span>
-                    </Link>
-                  </SidebarMenuButton>
-                </SidebarMenuItem>
+                {inventoryOpen && filteredInventory.map((item) => (
+                  <SidebarMenuItem key={item.title}>
+                    <SidebarMenuButton
+                      asChild
+                      isActive={location === item.url}
+                      tooltip={item.title}
+                      data-testid={`nav-${item.title.toLowerCase().replace(" ", "-")}`}
+                      className="hover-elevate-2 active-elevate-2"
+                    >
+                      <Link href={item.url}>
+                        <item.icon className="h-4 w-4" />
+                        <span>{item.title}</span>
+                      </Link>
+                    </SidebarMenuButton>
+                    {item.title === "Spare Parts" && stats && (
+                      <SidebarMenuBadge className="bg-red-500/10 text-red-600 dark:text-red-400">
+                        {stats.lowStockParts}
+                      </SidebarMenuBadge>
+                    )}
+                  </SidebarMenuItem>
+                ))}
+              </SidebarMenu>
+            </SidebarGroupContent>
+          </SidebarGroup>
+        )}
+
+        {(isAdmin || isManager) && (
+          <SidebarGroup>
+            <SidebarGroupLabel>
+              <div className="flex items-center gap-2">
+                <Settings className="h-4 w-4" />
+                <span>Administration</span>
+              </div>
+            </SidebarGroupLabel>
+            <SidebarGroupAction onClick={() => setAdminOpen((v) => !v)}>
+              <ChevronDown className={`transition-transform ${adminOpen ? "rotate-0" : "-rotate-90"}`} />
+            </SidebarGroupAction>
+            <SidebarGroupContent>
+              <SidebarMenu>
+                {adminOpen && (
+                  <>
+                    <SidebarMenuItem>
+                      <SidebarMenuButton
+                        asChild
+                        isActive={location === "/users"}
+                        data-testid="nav-users"
+                        tooltip="Users"
+                        className="hover-elevate-2 active-elevate-2"
+                      >
+                        <Link href="/users">
+                          <Users className="h-4 w-4" />
+                          <span>Users</span>
+                        </Link>
+                      </SidebarMenuButton>
+                    </SidebarMenuItem>
+                    <SidebarMenuItem>
+                      <SidebarMenuButton
+                        asChild
+                        isActive={location === "/operator-assignments"}
+                        data-testid="nav-operator-assignments"
+                        tooltip="Assignments"
+                        className="hover-elevate-2 active-elevate-2"
+                      >
+                        <Link href="/operator-assignments">
+                          <Settings className="h-4 w-4" />
+                          <span>Assignments</span>
+                        </Link>
+                      </SidebarMenuButton>
+                    </SidebarMenuItem>
+                  </>
+                )}
               </SidebarMenu>
             </SidebarGroupContent>
           </SidebarGroup>
@@ -140,7 +232,7 @@ export function AppSidebar() {
         <div className="flex items-center gap-3">
           <Avatar className="h-9 w-9">
             <AvatarFallback className="bg-primary/10 text-primary text-sm">
-              {user ? getInitials(user.fullName) : "??"}
+              {getInitials(user?.fullName)}
             </AvatarFallback>
           </Avatar>
           <div className="flex flex-1 flex-col overflow-hidden">
@@ -162,6 +254,7 @@ export function AppSidebar() {
           </Button>
         </div>
       </SidebarFooter>
+      <SidebarRail />
     </Sidebar>
   );
 }

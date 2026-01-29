@@ -45,6 +45,7 @@ import { EmptyState } from "@/components/empty-state";
 import { useToast } from "@/hooks/use-toast";
 import { apiRequest, queryClient } from "@/lib/queryClient";
 import type { InventoryWithRelations, Location, SparePart } from "@shared/schema";
+import { useAuth } from "@/lib/auth";
 
 const inventorySchema = z.object({
   partId: z.string().min(1, "Part is required"),
@@ -61,6 +62,7 @@ export default function InventoryPage() {
   const [showLowStock, setShowLowStock] = useState(false);
   const [isDialogOpen, setIsDialogOpen] = useState(false);
   const { toast } = useToast();
+  const { canManageInventory, isOperator } = useAuth();
 
   const { data: inventory, isLoading } = useQuery<InventoryWithRelations[]>({
     queryKey: ["/api/inventory"],
@@ -138,12 +140,32 @@ export default function InventoryPage() {
     return "bg-green-500";
   };
 
+  if (isOperator) {
+    return (
+      <div className="p-6 space-y-6">
+        <PageHeader
+          title="Inventory"
+          description="Inventory access is not available for Operator role"
+        />
+        <Card>
+          <CardContent className="pt-6">
+            <EmptyState
+              icon={Boxes}
+              title="Not Accessible"
+              description="Contact an administrator if you believe you need inventory access."
+            />
+          </CardContent>
+        </Card>
+      </div>
+    );
+  }
+
   return (
     <div className="p-6 space-y-6">
       <PageHeader
         title="Inventory"
         description="Track spare parts stock levels across all locations"
-        action={
+        action={canManageInventory ? (
           <Dialog open={isDialogOpen} onOpenChange={setIsDialogOpen}>
             <DialogTrigger asChild>
               <Button data-testid="button-add-inventory">
@@ -246,8 +268,14 @@ export default function InventoryPage() {
               </Form>
             </DialogContent>
           </Dialog>
-        }
+        ) : undefined}
       />
+
+      {!canManageInventory && (
+        <div className="rounded-md border border-yellow-200 bg-yellow-50 dark:bg-yellow-900/20 p-3 text-sm text-yellow-700 dark:text-yellow-300" role="alert">
+          Read-only: You can view inventory but cannot modify quantities or add records.
+        </div>
+      )}
 
       <Card>
         <CardContent className="pt-6">

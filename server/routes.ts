@@ -12,6 +12,7 @@ import {
   loginSchema,
 } from "@shared/schema";
 import * as crypto from "crypto";
+import { parse as parseDate, isValid as isValidDate, parseISO } from "date-fns";
 
 const JWT_SECRET = process.env.SESSION_SECRET || "your-secret-key";
 
@@ -19,9 +20,10 @@ function hashPassword(password: string): string {
   return crypto.createHash("sha256").update(password).digest("hex");
 }
 
-function generateToken(userId: number): string {
+function generateToken(userId: number, role: string): string {
   const payload = {
     userId,
+    role,
     exp: Date.now() + 7 * 24 * 60 * 60 * 1000,
   };
   const data = Buffer.from(JSON.stringify(payload)).toString("base64");
@@ -32,7 +34,7 @@ function generateToken(userId: number): string {
   return `${data}.${signature}`;
 }
 
-function verifyToken(token: string): { userId: number } | null {
+function verifyToken(token: string): { userId: number; role?: string } | null {
   try {
     const [data, signature] = token.split(".");
     const expectedSig = crypto
@@ -44,7 +46,7 @@ function verifyToken(token: string): { userId: number } | null {
     const payload = JSON.parse(Buffer.from(data, "base64").toString());
     if (payload.exp < Date.now()) return null;
 
-    return { userId: payload.userId };
+    return { userId: payload.userId, role: payload.role };
   } catch {
     return null;
   }
@@ -63,7 +65,21 @@ function authMiddleware(req: Request, res: Response, next: NextFunction) {
   }
 
   (req as any).userId = decoded.userId;
+  (req as any).userRole = decoded.role;
   next();
+}
+
+function requireRole(allowed: string[]) {
+  return (req: Request, res: Response, next: NextFunction) => {
+    const role = (req as any).userRole;
+    if (!role) {
+      return res.status(403).json({ message: "Forbidden" });
+    }
+    if (!allowed.includes(role)) {
+      return res.status(403).json({ message: "Forbidden" });
+    }
+    next();
+  };
 }
 
 export async function registerRoutes(
@@ -72,17 +88,35 @@ export async function registerRoutes(
 ): Promise<Server> {
   app.post("/api/auth/login", async (req, res) => {
     try {
-      const { username, password } = loginSchema.parse(req.body);
+      console.log("LOGIN_ATTEMPT", req.body);
+      let body: any = req.body;
+      if (!body) {
+        try {
+          const raw = (req as any).rawBody;
+          if (raw) {
+            const text = Buffer.isBuffer(raw) ? raw.toString("utf-8") : String(raw);
+            body = JSON.parse(text);
+          }
+        } catch {}
+      }
+      console.log("LOGIN_BODY", body);
+      const src = typeof body === "string" ? JSON.parse(body) : body || {};
+      const username = src?.username;
+      const password = src?.password;
+      if (typeof username !== "string" || typeof password !== "string" || !username.trim() || !password.trim()) {
+        return res.status(400).json({ message: "Username and password required" });
+      }
       const user = await storage.getUserByUsername(username);
 
       if (!user || user.passwordHash !== hashPassword(password)) {
         return res.status(401).json({ message: "Invalid credentials" });
       }
 
-      const token = generateToken(user.userId);
+      const token = generateToken(user.userId, user.role.name);
       res.json({ user, token });
     } catch (error: any) {
-      res.status(400).json({ message: error.message });
+      console.error("LOGIN_ERROR", error);
+      res.status(500).json({ message: error?.message || "Internal Server Error" });
     }
   });
 
@@ -104,7 +138,7 @@ export async function registerRoutes(
     }
   });
 
-  app.post("/api/users", authMiddleware, async (req, res) => {
+  app.post("/api/users", authMiddleware, requireRole(["Admin", "Manager"]), async (req, res) => {
     try {
       const data = insertUserSchema.parse({
         ...req.body,
@@ -117,7 +151,7 @@ export async function registerRoutes(
     }
   });
 
-  app.put("/api/users/:id", authMiddleware, async (req, res) => {
+  app.put("/api/users/:id", authMiddleware, requireRole(["Admin", "Manager"]), async (req, res) => {
     try {
       const id = parseInt(req.params.id);
       const updateData: any = { ...req.body };
@@ -135,7 +169,7 @@ export async function registerRoutes(
     }
   });
 
-  app.delete("/api/users/:id", authMiddleware, async (req, res) => {
+  app.delete("/api/users/:id", authMiddleware, requireRole(["Admin", "Manager"]), async (req, res) => {
     try {
       const id = parseInt(req.params.id);
       await storage.deleteUser(id);
@@ -162,6 +196,70 @@ export async function registerRoutes(
       res.status(500).json({ message: error.message });
     }
   });
+  // Operator assigned equipment
+  app.get("/api/operators/:id/equipment", authMiddleware, requireRole(["Admin", "Manager", "Operator"]), async (req, res) => {
+    try {
+      const id = parseInt(req.params.id);
+      // Operators can only view their own assignments
+      const role = (req as any).userRole as string | undefined;
+      const userId = (req as any).userId as number | undefined;
+      if (role === "Operator" && userId !== id) {
+        return res.status(403).json({ message: "Forbidden" });
+      }
+      const assigned = await storage.getEquipmentAssignedToOperator(id);
+      res.json(assigned);
+    } catch (error: any) {
+      res.status(500).json({ message: error.message });
+    }
+  });
+
+  // All operator assignments (admin/manager overview)
+  app.get("/api/operator-assignments", authMiddleware, requireRole(["Admin", "Manager"]), async (_req, res) => {
+    try {
+      const rows = await storage.getAllOperatorAssignments();
+      res.json(rows);
+    } catch (error: any) {
+      res.status(500).json({ message: error.message });
+    }
+  });
+
+  // Bulk create assignments
+  app.post("/api/operator-assignments/bulk", authMiddleware, requireRole(["Admin", "Manager"]), async (req, res) => {
+    try {
+      const { assignments } = req.body as { assignments: { equipmentId: number; operatorUserId: number }[] };
+      if (!Array.isArray(assignments)) {
+        return res.status(400).json({ message: "assignments must be an array" });
+      }
+      // Validate operator roles
+      for (const a of assignments) {
+        if (typeof a.equipmentId !== "number" || typeof a.operatorUserId !== "number") {
+          return res.status(400).json({ message: "Invalid assignment format" });
+        }
+        const user = await storage.getUser(a.operatorUserId);
+        if (!user || user.role?.name !== "Operator") {
+          return res.status(400).json({ message: `User ${a.operatorUserId} must be an Operator` });
+        }
+      }
+      await storage.createOperatorAssignmentsBulk(assignments);
+      res.status(201).json({ message: "Assignments created" });
+    } catch (error: any) {
+      res.status(500).json({ message: error.message });
+    }
+  });
+
+  // Bulk delete assignments
+  app.delete("/api/operator-assignments/bulk", authMiddleware, requireRole(["Admin", "Manager"]), async (req, res) => {
+    try {
+      const { assignments } = req.body as { assignments: { equipmentId: number; operatorUserId: number }[] };
+      if (!Array.isArray(assignments)) {
+        return res.status(400).json({ message: "assignments must be an array" });
+      }
+      await storage.deleteOperatorAssignmentsBulk(assignments);
+      res.status(204).send();
+    } catch (error: any) {
+      res.status(500).json({ message: error.message });
+    }
+  });
 
   app.get("/api/equipment/:id", authMiddleware, async (req, res) => {
     try {
@@ -176,7 +274,49 @@ export async function registerRoutes(
     }
   });
 
-  app.post("/api/equipment", authMiddleware, async (req, res) => {
+  // List operators assigned to this equipment
+  app.get("/api/equipment/:id/operators", authMiddleware, requireRole(["Admin", "Manager"]), async (req, res) => {
+    try {
+      const id = parseInt(req.params.id);
+      const operators = await storage.getOperatorsAssignedToEquipment(id);
+      res.json(operators);
+    } catch (error: any) {
+      res.status(500).json({ message: error.message });
+    }
+  });
+
+  // Assign operator to equipment
+  app.post("/api/equipment/:id/operators", authMiddleware, requireRole(["Admin", "Manager"]), async (req, res) => {
+    try {
+      const equipmentId = parseInt(req.params.id);
+      const { operatorUserId } = req.body;
+      if (typeof operatorUserId !== "number") {
+        return res.status(400).json({ message: "operatorUserId must be a number" });
+      }
+      const user = await storage.getUser(operatorUserId);
+      if (!user || user.role?.name !== "Operator") {
+        return res.status(400).json({ message: "User must be an Operator" });
+      }
+      await storage.createOperatorAssignment(equipmentId, operatorUserId);
+      res.status(201).json({ message: "Operator assigned" });
+    } catch (error: any) {
+      res.status(500).json({ message: error.message });
+    }
+  });
+
+  // Remove operator assignment
+  app.delete("/api/equipment/:id/operators/:operatorUserId", authMiddleware, requireRole(["Admin", "Manager"]), async (req, res) => {
+    try {
+      const equipmentId = parseInt(req.params.id);
+      const operatorUserId = parseInt(req.params.operatorUserId);
+      await storage.deleteOperatorAssignment(equipmentId, operatorUserId);
+      res.status(204).send();
+    } catch (error: any) {
+      res.status(500).json({ message: error.message });
+    }
+  });
+
+  app.post("/api/equipment", authMiddleware, requireRole(["Admin", "Manager"]), async (req, res) => {
     try {
       const data = insertEquipmentSchema.parse(req.body);
       const eq = await storage.createEquipment(data);
@@ -186,7 +326,7 @@ export async function registerRoutes(
     }
   });
 
-  app.put("/api/equipment/:id", authMiddleware, async (req, res) => {
+  app.put("/api/equipment/:id", authMiddleware, requireRole(["Admin", "Manager"]), async (req, res) => {
     try {
       const id = parseInt(req.params.id);
       const eq = await storage.updateEquipment(id, req.body);
@@ -199,7 +339,7 @@ export async function registerRoutes(
     }
   });
 
-  app.delete("/api/equipment/:id", authMiddleware, async (req, res) => {
+  app.delete("/api/equipment/:id", authMiddleware, requireRole(["Admin", "Manager"]), async (req, res) => {
     try {
       const id = parseInt(req.params.id);
       await storage.deleteEquipment(id);
@@ -250,9 +390,49 @@ export async function registerRoutes(
     }
   });
 
-  app.post("/api/workorders", authMiddleware, async (req, res) => {
+  app.post("/api/workorders", authMiddleware, requireRole(["Admin", "Manager"]), async (req, res) => {
     try {
-      const data = insertWorkOrderSchema.parse(req.body);
+      const body: any = { ...req.body };
+      // Always use the authenticated user as creator
+      body.createdBy = (req as any).userId;
+
+      // Normalize numeric fields possibly sent as strings
+      if (typeof body.equipmentId === "string") body.equipmentId = parseInt(body.equipmentId);
+      if (typeof body.assignedTo === "string" && body.assignedTo.trim() !== "") {
+        body.assignedTo = parseInt(body.assignedTo);
+      } else if (body.assignedTo === "" || body.assignedTo === undefined) {
+        body.assignedTo = null;
+      }
+
+      // Normalize dueDate: accept ISO (yyyy-MM-dd) or dd-MM-yyyy strings
+      if (typeof body.dueDate === "string") {
+        const s = body.dueDate.trim();
+        if (!s) {
+          body.dueDate = null;
+        } else if (/^\d{4}-\d{2}-\d{2}$/.test(s)) {
+          const d = parseISO(s);
+          body.dueDate = isValidDate(d) ? d : null;
+        } else if (/^\d{2}-\d{2}-\d{4}$/.test(s)) {
+          const d = parseDate(s, "dd-MM-yyyy", new Date());
+          body.dueDate = isValidDate(d) ? d : null;
+        } else {
+          const d = new Date(s);
+          body.dueDate = isValidDate(d) ? d : null;
+        }
+      }
+
+      // Validate assignee is a Technician if provided
+      if (body.assignedTo != null) {
+        const assignee = await storage.getUser(body.assignedTo);
+        if (!assignee) {
+          return res.status(400).json({ message: "Invalid assignee" });
+        }
+        if (assignee.role?.name !== "Technician") {
+          return res.status(400).json({ message: "Assignee must be a Technician" });
+        }
+      }
+
+      const data = insertWorkOrderSchema.parse(body);
       const wo = await storage.createWorkOrder(data);
       res.status(201).json(wo);
     } catch (error: any) {
@@ -260,10 +440,40 @@ export async function registerRoutes(
     }
   });
 
-  app.put("/api/workorders/:id", authMiddleware, async (req, res) => {
+  app.put("/api/workorders/:id", authMiddleware, requireRole(["Admin", "Manager", "Technician"]), async (req, res) => {
     try {
       const id = parseInt(req.params.id);
-      const wo = await storage.updateWorkOrder(id, req.body);
+      // If technician, only allow updating work orders assigned to them
+      const role = (req as any).userRole as string | undefined;
+      const userId = (req as any).userId as number | undefined;
+      if (role === "Technician") {
+        const existing = await storage.getWorkOrderById(id);
+        if (!existing) {
+          return res.status(404).json({ message: "Work order not found" });
+        }
+        if (existing.assignee?.userId !== userId) {
+          return res.status(403).json({ message: "Forbidden: Not assigned to this work order" });
+        }
+      }
+      // Normalize inputs
+      const updateBody: any = { ...req.body };
+      if (typeof updateBody.assignedTo === "string") {
+        updateBody.assignedTo = updateBody.assignedTo.trim() === "" ? null : parseInt(updateBody.assignedTo);
+      }
+      if (typeof updateBody.assignedTo === "number" && Number.isNaN(updateBody.assignedTo)) {
+        updateBody.assignedTo = null;
+      }
+      if (updateBody.assignedTo != null) {
+        // Only allow assigning to a Technician
+        const assignee = await storage.getUser(updateBody.assignedTo);
+        if (!assignee) {
+          return res.status(400).json({ message: "Invalid assignee" });
+        }
+        if (assignee.role?.name !== "Technician") {
+          return res.status(400).json({ message: "Assignee must be a Technician" });
+        }
+      }
+      const wo = await storage.updateWorkOrder(id, updateBody);
       if (!wo) {
         return res.status(404).json({ message: "Work order not found" });
       }
@@ -273,9 +483,21 @@ export async function registerRoutes(
     }
   });
 
-  app.post("/api/workorders/:id/close", authMiddleware, async (req, res) => {
+  app.post("/api/workorders/:id/close", authMiddleware, requireRole(["Admin", "Manager", "Technician"]), async (req, res) => {
     try {
       const id = parseInt(req.params.id);
+      // If technician, only allow closing if assigned to this work order
+      const role = (req as any).userRole as string | undefined;
+      const userId = (req as any).userId as number | undefined;
+      if (role === "Technician") {
+        const existing = await storage.getWorkOrderById(id);
+        if (!existing) {
+          return res.status(404).json({ message: "Work order not found" });
+        }
+        if (existing.assignee?.userId !== userId) {
+          return res.status(403).json({ message: "Forbidden: Not assigned to this work order" });
+        }
+      }
       const wo = await storage.closeWorkOrder(id);
       if (!wo) {
         return res.status(404).json({ message: "Work order not found" });
@@ -302,7 +524,7 @@ export async function registerRoutes(
     }
   });
 
-  app.post("/api/maintenance", authMiddleware, async (req, res) => {
+  app.post("/api/maintenance", authMiddleware, requireRole(["Admin", "Manager", "Technician"]), async (req, res) => {
     try {
       const data = insertMaintenanceRecordSchema.parse(req.body);
       const record = await storage.createMaintenanceRecord(data);
@@ -321,7 +543,7 @@ export async function registerRoutes(
     }
   });
 
-  app.post("/api/spare-parts", authMiddleware, async (req, res) => {
+  app.post("/api/spare-parts", authMiddleware, requireRole(["Admin", "Manager"]), async (req, res) => {
     try {
       const data = insertSparePartSchema.parse(req.body);
       const part = await storage.createSparePart(data);
@@ -331,7 +553,7 @@ export async function registerRoutes(
     }
   });
 
-  app.put("/api/spare-parts/:id", authMiddleware, async (req, res) => {
+  app.put("/api/spare-parts/:id", authMiddleware, requireRole(["Admin", "Manager"]), async (req, res) => {
     try {
       const id = parseInt(req.params.id);
       const part = await storage.updateSparePart(id, req.body);
@@ -344,7 +566,7 @@ export async function registerRoutes(
     }
   });
 
-  app.delete("/api/spare-parts/:id", authMiddleware, async (req, res) => {
+  app.delete("/api/spare-parts/:id", authMiddleware, requireRole(["Admin", "Manager"]), async (req, res) => {
     try {
       const id = parseInt(req.params.id);
       await storage.deleteSparePart(id);
@@ -372,7 +594,7 @@ export async function registerRoutes(
     }
   });
 
-  app.post("/api/inventory", authMiddleware, async (req, res) => {
+  app.post("/api/inventory", authMiddleware, requireRole(["Admin", "Manager"]), async (req, res) => {
     try {
       const data = insertInventorySchema.parse(req.body);
       const inv = await storage.createInventory(data);
@@ -382,7 +604,7 @@ export async function registerRoutes(
     }
   });
 
-  app.put("/api/inventory/:id", authMiddleware, async (req, res) => {
+  app.put("/api/inventory/:id", authMiddleware, requireRole(["Admin", "Manager"]), async (req, res) => {
     try {
       const id = parseInt(req.params.id);
       const inv = await storage.updateInventory(id, req.body);
@@ -395,7 +617,7 @@ export async function registerRoutes(
     }
   });
 
-  app.post("/api/inventory/consume", authMiddleware, async (req, res) => {
+  app.post("/api/inventory/consume", authMiddleware, requireRole(["Admin", "Manager", "Technician"]), async (req, res) => {
     try {
       const { woId, partId, qtyUsed } = req.body;
 

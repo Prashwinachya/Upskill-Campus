@@ -51,6 +51,7 @@ import { EmptyState } from "@/components/empty-state";
 import { useToast } from "@/hooks/use-toast";
 import { apiRequest, queryClient } from "@/lib/queryClient";
 import type { SparePart } from "@shared/schema";
+import { useAuth } from "@/lib/auth";
 
 const sparePartSchema = z.object({
   partName: z.string().min(1, "Part name is required"),
@@ -67,6 +68,7 @@ export default function SparePartsPage() {
   const [isDialogOpen, setIsDialogOpen] = useState(false);
   const [editingPart, setEditingPart] = useState<SparePart | null>(null);
   const { toast } = useToast();
+  const { canManageInventory, isOperator } = useAuth();
 
   const { data: spareParts, isLoading } = useQuery<SparePart[]>({
     queryKey: ["/api/spare-parts"],
@@ -155,17 +157,37 @@ export default function SparePartsPage() {
     part.partNumber.toLowerCase().includes(searchQuery.toLowerCase())
   );
 
+  if (isOperator) {
+    return (
+      <div className="p-6 space-y-6">
+        <PageHeader
+          title="Spare Parts"
+          description="Spare parts catalog is not available for Operator role"
+        />
+        <Card>
+          <CardContent className="pt-6">
+            <EmptyState
+              icon={Package}
+              title="Not Accessible"
+              description="Contact an administrator if you believe you need spare parts access."
+            />
+          </CardContent>
+        </Card>
+      </div>
+    );
+  }
+
   return (
     <div className="p-6 space-y-6">
       <PageHeader
         title="Spare Parts"
         description="Manage spare parts catalog and pricing"
-        action={
+        action={canManageInventory ? (
           <Dialog open={isDialogOpen} onOpenChange={setIsDialogOpen}>
             <DialogTrigger asChild>
               <Button onClick={() => handleOpenDialog()} data-testid="button-add-part">
                 <Plus className="mr-2 h-4 w-4" />
-                Add Part
+                {editingPart ? "Edit Part" : "Add Part"}
               </Button>
             </DialogTrigger>
             <DialogContent>
@@ -273,8 +295,14 @@ export default function SparePartsPage() {
               </Form>
             </DialogContent>
           </Dialog>
-        }
+        ) : undefined}
       />
+
+      {!canManageInventory && (
+        <div className="rounded-md border border-yellow-200 bg-yellow-50 dark:bg-yellow-900/20 p-3 text-sm text-yellow-700 dark:text-yellow-300" role="alert">
+          Read-only: You can view spare parts but cannot create, edit or delete them.
+        </div>
+      )}
 
       <Card>
         <CardContent className="pt-6">
@@ -317,6 +345,7 @@ export default function SparePartsPage() {
                         {part.description || "—"}
                       </TableCell>
                       <TableCell>
+                        {canManageInventory && (
                         <DropdownMenu>
                           <DropdownMenuTrigger asChild>
                             <Button variant="ghost" size="icon" data-testid={`button-actions-${part.partId}`}>
@@ -337,6 +366,7 @@ export default function SparePartsPage() {
                             </DropdownMenuItem>
                           </DropdownMenuContent>
                         </DropdownMenu>
+                        )}
                       </TableCell>
                     </TableRow>
                   ))}

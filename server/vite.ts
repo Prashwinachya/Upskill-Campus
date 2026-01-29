@@ -31,6 +31,11 @@ export async function setupVite(server: Server, app: Express) {
 
   app.use(vite.middlewares);
 
+  // Ensure HMR ping endpoint responds in middleware mode
+  app.get("/vite-hmr", (_req, res) => {
+    res.status(200).send("ok");
+  });
+
   app.use("*", async (req, res, next) => {
     const url = req.originalUrl;
 

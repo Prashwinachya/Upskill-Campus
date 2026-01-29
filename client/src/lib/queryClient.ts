@@ -61,22 +61,49 @@ export const getQueryFn: <T>(options: {
     }
 
     const url = queryKey[0] as string;
-    const params = queryKey.length > 1 ? queryKey[1] : undefined;
-    
+    const firstParam = queryKey.length > 1 ? queryKey[1] : undefined;
+    const extraSegments = queryKey.length > 2 ? queryKey.slice(2) : [];
+
+    // Start with base URL
     let finalUrl = url;
-    if (params && typeof params === "object") {
+
+    // Helper to append query params
+    const appendQueryParams = (obj: Record<string, any>) => {
       const searchParams = new URLSearchParams();
-      Object.entries(params as Record<string, any>).forEach(([key, value]) => {
-        if (value !== undefined) {
-          searchParams.append(key, String(value));
-        }
+      Object.entries(obj).forEach(([key, value]) => {
+        if (value !== undefined) searchParams.append(key, String(value));
       });
       const paramString = searchParams.toString();
-      if (paramString) {
-        finalUrl = `${url}?${paramString}`;
+      if (paramString) finalUrl = `${finalUrl}?${paramString}`;
+    };
+
+    // Case 1: object -> treat as query params
+    if (firstParam && typeof firstParam === "object") {
+      appendQueryParams(firstParam as Record<string, any>);
+    }
+
+    // Case 2: string/number handling
+    if (typeof firstParam === "string" || typeof firstParam === "number") {
+      const firstStr = String(firstParam);
+      const isNumericId = /^\d+$/.test(firstStr);
+      const hasMoreSegments = extraSegments.length > 0;
+
+      if (isNumericId || hasMoreSegments) {
+        // Treat as path segment when it's an ID or there are extra path segments
+        finalUrl = `${finalUrl}/${firstStr}`;
+      } else if (firstStr) {
+        // Fallback to flag query e.g. ?recent=true
+        finalUrl = `${finalUrl}?${firstStr}=true`;
       }
-    } else if (params && typeof params === "string") {
-      finalUrl = `${url}?${params}=true`;
+    }
+
+    // Append any additional string/number segments (e.g., ["/api/workorders", id, "parts"]) as path
+    for (const seg of extraSegments) {
+      if (typeof seg === "string" || typeof seg === "number") {
+        finalUrl = `${finalUrl}/${String(seg)}`;
+      } else if (seg && typeof seg === "object") {
+        appendQueryParams(seg as Record<string, any>);
+      }
     }
 
     const res = await fetch(finalUrl, {

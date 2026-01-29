@@ -17,10 +17,12 @@ import { TableSkeleton } from "@/components/loading-skeleton";
 import { EmptyState } from "@/components/empty-state";
 import type { MaintenanceRecordWithRelations, Equipment } from "@shared/schema";
 import { format, formatDistanceToNow } from "date-fns";
+import { useAuth } from "@/lib/auth";
 
 export default function MaintenancePage() {
   const [searchQuery, setSearchQuery] = useState("");
   const [equipmentFilter, setEquipmentFilter] = useState<string>("all");
+  const { isOperator, isTechnician, user } = useAuth();
 
   const { data: maintenanceRecords, isLoading } = useQuery<MaintenanceRecordWithRelations[]>({
     queryKey: ["/api/maintenance"],
@@ -28,7 +30,15 @@ export default function MaintenancePage() {
 
   const { data: equipmentList } = useQuery<Equipment[]>({
     queryKey: ["/api/equipment"],
+    enabled: !isOperator,
   });
+
+  const { data: myAssignedEquipment } = useQuery<any>({
+    queryKey: ["/api/operators", user?.userId ?? "me", "equipment"],
+    enabled: isOperator && !!user?.userId,
+  });
+
+  const operatorEquipmentIds: number[] = isOperator && myAssignedEquipment ? myAssignedEquipment.map((e: any) => e.equipmentId) : [];
 
   const filteredRecords = maintenanceRecords?.filter((record) => {
     const matchesSearch =
@@ -37,7 +47,9 @@ export default function MaintenancePage() {
       record.performer?.fullName.toLowerCase().includes(searchQuery.toLowerCase());
     const matchesEquipment =
       equipmentFilter === "all" || record.equipmentId?.toString() === equipmentFilter;
-    return matchesSearch && matchesEquipment;
+    const matchesAssignment = !isOperator || operatorEquipmentIds.includes(record.equipmentId);
+    const matchesTechnicianSelf = !isTechnician || record.performer?.userId === user?.userId;
+    return matchesSearch && matchesEquipment && matchesAssignment && matchesTechnicianSelf;
   });
 
   const totalCost = filteredRecords?.reduce(
@@ -62,8 +74,8 @@ export default function MaintenancePage() {
   return (
     <div className="p-6 space-y-6">
       <PageHeader
-        title="Maintenance Records"
-        description="View all maintenance activities across equipment"
+        title={isOperator ? "My Maintenance" : isTechnician ? "My Maintenance Records" : "Maintenance Records"}
+        description={isOperator ? "History for your assigned equipment" : isTechnician ? "History of maintenance you've performed" : "View all maintenance activities across equipment"}
       />
 
       <div className="grid gap-4 md:grid-cols-3">
@@ -143,12 +155,18 @@ export default function MaintenancePage() {
                 <SelectValue placeholder="All Equipment" />
               </SelectTrigger>
               <SelectContent>
-                <SelectItem value="all">All Equipment</SelectItem>
-                {equipmentList?.map((eq) => (
-                  <SelectItem key={eq.equipmentId} value={eq.equipmentId.toString()}>
-                    {eq.name}
-                  </SelectItem>
-                ))}
+                <SelectItem value="all">{isOperator ? "All Assigned" : "All Equipment"}</SelectItem>
+                {isOperator
+                  ? myAssignedEquipment?.map((eq: any) => (
+                      <SelectItem key={eq.equipmentId} value={eq.equipmentId.toString()}>
+                        {eq.name}
+                      </SelectItem>
+                    ))
+                  : equipmentList?.map((eq) => (
+                      <SelectItem key={eq.equipmentId} value={eq.equipmentId.toString()}>
+                        {eq.name}
+                      </SelectItem>
+                    ))}
               </SelectContent>
             </Select>
           </div>
@@ -207,11 +225,13 @@ export default function MaintenancePage() {
           ) : (
             <EmptyState
               icon={Settings}
-              title="No maintenance records found"
+              title={isOperator ? "No records for assigned equipment" : "No maintenance records found"}
               description={
                 searchQuery || equipmentFilter !== "all"
                   ? "Try adjusting your filters"
-                  : "Maintenance records will appear here when added through work orders"
+                  : isOperator
+                    ? "When maintenance is performed on your equipment it will appear here"
+                    : "Maintenance records will appear here when added through work orders"
               }
             />
           )}

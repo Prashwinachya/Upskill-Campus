@@ -54,6 +54,7 @@ export const equipment = pgTable("equipment", {
   status: varchar("status", { length: 50 }).notNull().default("operational"),
   purchaseDate: timestamp("purchase_date"),
   notes: text("notes"),
+  createdAt: timestamp("created_at").defaultNow().notNull(),
 });
 
 export const equipmentRelations = relations(equipment, ({ one, many }) => ({
@@ -183,15 +184,40 @@ export const workOrderPartsRelations = relations(workOrderParts, ({ one }) => ({
   }),
 }));
 
+// Operator-to-Equipment assignment mapping
+export const operatorAssignments = pgTable("operator_assignments", {
+  id: serial("id").primaryKey(),
+  equipmentId: integer("equipment_id").references(() => equipment.equipmentId).notNull(),
+  operatorUserId: integer("operator_user_id").references(() => users.userId).notNull(),
+}, (table) => ({
+  uniqueOperatorEquipment: unique().on(table.equipmentId, table.operatorUserId),
+}));
+
+export const operatorAssignmentsRelations = relations(operatorAssignments, ({ one }) => ({
+  equipment: one(equipment, {
+    fields: [operatorAssignments.equipmentId],
+    references: [equipment.equipmentId],
+  }),
+  operator: one(users, {
+    fields: [operatorAssignments.operatorUserId],
+    references: [users.userId],
+  }),
+}));
+
 export const insertRoleSchema = createInsertSchema(roles).omit({ roleId: true });
 export const insertUserSchema = createInsertSchema(users).omit({ userId: true, createdAt: true });
 export const insertLocationSchema = createInsertSchema(locations).omit({ locationId: true });
-export const insertEquipmentSchema = createInsertSchema(equipment).omit({ equipmentId: true });
-export const insertWorkOrderSchema = createInsertSchema(workOrders).omit({ woId: true, createdAt: true, closedAt: true });
+export const insertEquipmentSchema = createInsertSchema(equipment).omit({ equipmentId: true, createdAt: true }).extend({
+  purchaseDate: z.coerce.date().optional().nullable(),
+});
+export const insertWorkOrderSchema = createInsertSchema(workOrders).omit({ woId: true, createdAt: true, closedAt: true }).extend({
+  dueDate: z.coerce.date().optional().nullable(),
+});
 export const insertMaintenanceRecordSchema = createInsertSchema(maintenanceRecords).omit({ maintenanceId: true, performedAt: true });
 export const insertSparePartSchema = createInsertSchema(spareParts).omit({ partId: true });
 export const insertInventorySchema = createInsertSchema(inventory).omit({ inventoryId: true, lastUpdated: true });
 export const insertWorkOrderPartSchema = createInsertSchema(workOrderParts).omit({ id: true });
+export const insertOperatorAssignmentSchema = createInsertSchema(operatorAssignments).omit({ id: true });
 
 export type InsertRole = z.infer<typeof insertRoleSchema>;
 export type InsertUser = z.infer<typeof insertUserSchema>;
@@ -212,6 +238,7 @@ export type MaintenanceRecord = typeof maintenanceRecords.$inferSelect;
 export type SparePart = typeof spareParts.$inferSelect;
 export type Inventory = typeof inventory.$inferSelect;
 export type WorkOrderPart = typeof workOrderParts.$inferSelect;
+export type OperatorAssignment = typeof operatorAssignments.$inferSelect;
 
 export type UserWithRole = User & { role: Role };
 export type EquipmentWithLocation = Equipment & { location: Location | null };
@@ -231,6 +258,10 @@ export type InventoryWithRelations = Inventory & {
 };
 export type WorkOrderPartWithRelations = WorkOrderPart & {
   part: SparePart;
+};
+export type OperatorAssignmentWithRelations = OperatorAssignment & {
+  equipment: Equipment;
+  operator: User;
 };
 
 export const loginSchema = z.object({

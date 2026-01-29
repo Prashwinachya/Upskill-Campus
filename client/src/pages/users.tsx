@@ -71,7 +71,7 @@ export default function UsersPage() {
   const [isDialogOpen, setIsDialogOpen] = useState(false);
   const [editingUser, setEditingUser] = useState<UserWithRole | null>(null);
   const { toast } = useToast();
-  const { user: currentUser, isAdmin } = useAuth();
+  const { user: currentUser, canManageUsers, isAdmin, isManager } = useAuth();
 
   const { data: users, isLoading } = useQuery<UserWithRole[]>({
     queryKey: ["/api/users"],
@@ -164,10 +164,12 @@ export default function UsersPage() {
     }
   };
 
-  const getInitials = (name: string) => {
-    return name
-      .split(" ")
-      .map((n) => n[0])
+  const getInitials = (name?: string | null) => {
+    const safe = (name || "").trim();
+    if (!safe) return "??";
+    return safe
+      .split(/\s+/)
+      .map((n) => n[0] || "")
       .join("")
       .toUpperCase()
       .slice(0, 2);
@@ -197,13 +199,13 @@ export default function UsersPage() {
     return matchesSearch && matchesRole;
   });
 
-  if (!isAdmin) {
+  if (!canManageUsers) {
     return (
       <div className="p-6">
         <EmptyState
           icon={Shield}
           title="Access Denied"
-          description="You don't have permission to access user management. Only administrators can view this page."
+          description="You don't have permission to access user management. Only administrators and managers can view this page."
         />
       </div>
     );

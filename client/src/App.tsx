@@ -18,6 +18,7 @@ import InventoryPage from "@/pages/inventory";
 import SparePartsPage from "@/pages/spare-parts";
 import MaintenancePage from "@/pages/maintenance";
 import UsersPage from "@/pages/users";
+import OperatorAssignmentsPage from "@/pages/operator-assignments";
 
 function ProtectedRoutes() {
   return (
@@ -31,6 +32,7 @@ function ProtectedRoutes() {
       <Route path="/spare-parts" component={SparePartsPage} />
       <Route path="/maintenance" component={MaintenancePage} />
       <Route path="/users" component={UsersPage} />
+      <Route path="/operator-assignments" component={OperatorAssignmentsPage} />
       <Route component={NotFound} />
     </Switch>
   );

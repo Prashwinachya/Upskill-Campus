@@ -52,7 +52,7 @@ import { useToast } from "@/hooks/use-toast";
 import { useAuth } from "@/lib/auth";
 import { apiRequest, queryClient } from "@/lib/queryClient";
 import type { WorkOrderWithRelations, MaintenanceRecordWithRelations, WorkOrderPartWithRelations, SparePart, InventoryWithRelations } from "@shared/schema";
-import { formatDistanceToNow, format } from "date-fns";
+import { formatDistanceToNow, format, parseISO } from "date-fns";
 
 const maintenanceSchema = z.object({
   description: z.string().min(1, "Description is required"),
@@ -67,7 +67,7 @@ const consumePartSchema = z.object({
 export default function WorkOrderDetailPage() {
   const { id } = useParams<{ id: string }>();
   const [, setLocation] = useLocation();
-  const { user } = useAuth();
+  const { user, roleName, canRecordMaintenance, canConsumeParts, isAdmin, isManager, isTechnician } = useAuth();
   const { toast } = useToast();
   const [isMaintenanceDialogOpen, setIsMaintenanceDialogOpen] = useState(false);
   const [isPartsDialogOpen, setIsPartsDialogOpen] = useState(false);
@@ -200,6 +200,16 @@ export default function WorkOrderDetailPage() {
     );
   }
 
+  const toDate = (value: any): Date | null => {
+    if (!value) return null;
+    try {
+      const d = typeof value === "string" ? parseISO(value) : new Date(value);
+      return isNaN(d.getTime()) ? null : d;
+    } catch {
+      return null;
+    }
+  };
+
   const totalPartsCost = workOrderParts?.reduce(
     (sum, part) => sum + (parseFloat(part.unitCostAtUse) * part.qtyUsed),
     0
@@ -245,12 +255,22 @@ export default function WorkOrderDetailPage() {
               <StatusBadge type="priority" value={workOrder.priority} />
             </div>
             <p className="text-sm text-muted-foreground mt-1">
-              WO-{workOrder.woId} • Created {formatDistanceToNow(new Date(workOrder.createdAt), { addSuffix: true })}
+              WO-{workOrder.woId} • Created {
+                (() => {
+                  const d = toDate(workOrder.createdAt);
+                  return d ? formatDistanceToNow(d, { addSuffix: true }) : "Unknown";
+                })()
+              }
             </p>
           </div>
         </div>
 
-        {workOrder.status !== "closed" && (
+        {(() => {
+          const assignedUserId = (workOrder as any).assignedTo ?? workOrder.assignee?.userId;
+          const isAssignedToMe = assignedUserId != null && Number(assignedUserId) === Number(user?.userId);
+          // Show actions only if Admin/Manager or assigned Technician
+          return workOrder.status !== "closed" && ((isAdmin || isManager) || (isTechnician && isAssignedToMe));
+        })() && (
           <div className="flex flex-wrap gap-2">
             {workOrder.status === "open" && (
               <Button
@@ -311,9 +331,10 @@ export default function WorkOrderDetailPage() {
                 <p className="text-sm text-muted-foreground">Due Date</p>
                 <p className="font-medium flex items-center gap-2" data-testid="text-due-date">
                   <Calendar className="h-4 w-4 text-muted-foreground" />
-                  {workOrder.dueDate
-                    ? format(new Date(workOrder.dueDate), "PPP")
-                    : "Not set"}
+                  {(() => {
+                    const d = toDate(workOrder.dueDate);
+                    return d ? format(d, "PPP") : "Not set";
+                  })()}
                 </p>
               </div>
               {workOrder.description && (
@@ -322,11 +343,11 @@ export default function WorkOrderDetailPage() {
                   <p className="text-sm" data-testid="text-description">{workOrder.description}</p>
                 </div>
               )}
-              {workOrder.closedAt && (
+              {toDate(workOrder.closedAt) && (
                 <div className="space-y-1">
                   <p className="text-sm text-muted-foreground">Closed At</p>
                   <p className="font-medium" data-testid="text-closed-at">
-                    {format(new Date(workOrder.closedAt), "PPP")}
+                    {format(toDate(workOrder.closedAt)!, "PPP")}
                   </p>
                 </div>
               )}
@@ -350,7 +371,7 @@ export default function WorkOrderDetailPage() {
                     <CardTitle>Maintenance Records</CardTitle>
                     <CardDescription>Work performed on this order</CardDescription>
                   </div>
-                  {workOrder.status !== "closed" && (
+                  {workOrder.status !== "closed" && canRecordMaintenance && (
                     <Dialog open={isMaintenanceDialogOpen} onOpenChange={setIsMaintenanceDialogOpen}>
                       <DialogTrigger asChild>
                         <Button size="sm" data-testid="button-add-maintenance">
@@ -408,9 +429,9 @@ export default function WorkOrderDetailPage() {
                 <CardContent>
                   {maintenanceRecords && maintenanceRecords.length > 0 ? (
                     <div className="space-y-3">
-                      {maintenanceRecords.map((record) => (
+                      {maintenanceRecords.map((record, idx) => (
                         <div
-                          key={record.maintenanceId}
+                          key={record.maintenanceId ?? `maintenance-${idx}`}
                           className="p-4 rounded-lg border"
                           data-testid={`card-maintenance-${record.maintenanceId}`}
                         >
@@ -419,7 +440,10 @@ export default function WorkOrderDetailPage() {
                               <p className="font-medium">{record.description}</p>
                               <p className="text-sm text-muted-foreground mt-1">
                                 By {record.performer?.fullName || "Unknown"} on{" "}
-                                {format(new Date(record.performedAt), "PPP")}
+                                {(() => {
+                                  const d = toDate(record.performedAt);
+                                  return d ? format(d, "PPP") : "Unknown";
+                                })()}
                               </p>
                             </div>
                             {record.cost && (
@@ -449,7 +473,7 @@ export default function WorkOrderDetailPage() {
                     <CardTitle>Parts Used</CardTitle>
                     <CardDescription>Spare parts consumed for this work order</CardDescription>
                   </div>
-                  {workOrder.status !== "closed" && (
+                  {workOrder.status !== "closed" && canConsumeParts && (
                     <Dialog open={isPartsDialogOpen} onOpenChange={setIsPartsDialogOpen}>
                       <DialogTrigger asChild>
                         <Button size="sm" data-testid="button-add-parts">
@@ -521,9 +545,9 @@ export default function WorkOrderDetailPage() {
                 <CardContent>
                   {workOrderParts && workOrderParts.length > 0 ? (
                     <div className="space-y-3">
-                      {workOrderParts.map((wop) => (
+                      {workOrderParts.map((wop, idx) => (
                         <div
-                          key={wop.id}
+                          key={wop.id ?? `wop-${idx}`}
                           className="flex items-center justify-between p-4 rounded-lg border"
                           data-testid={`card-part-${wop.id}`}
                         >
@@ -606,7 +630,10 @@ export default function WorkOrderDetailPage() {
                     <div>
                       <p className="font-medium">Created</p>
                       <p className="text-sm text-muted-foreground">
-                        {format(new Date(workOrder.createdAt), "PPP")}
+                        {(() => {
+                          const d = toDate(workOrder.createdAt);
+                          return d ? format(d, "PPP") : "Unknown";
+                        })()}
                       </p>
                     </div>
                   </div>
@@ -644,9 +671,10 @@ export default function WorkOrderDetailPage() {
                     <div>
                       <p className="font-medium">Closed</p>
                       <p className="text-sm text-muted-foreground">
-                        {workOrder.closedAt
-                          ? format(new Date(workOrder.closedAt), "PPP")
-                          : "Pending"}
+                        {(() => {
+                          const d = toDate(workOrder.closedAt);
+                          return d ? format(d, "PPP") : "Pending";
+                        })()}
                       </p>
                     </div>
                   </div>

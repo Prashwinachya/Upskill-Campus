@@ -48,7 +48,7 @@ import { EmptyState } from "@/components/empty-state";
 import { useToast } from "@/hooks/use-toast";
 import { useAuth } from "@/lib/auth";
 import { apiRequest, queryClient } from "@/lib/queryClient";
-import type { EquipmentWithLocation, WorkOrderWithRelations, MaintenanceRecordWithRelations, User } from "@shared/schema";
+import type { EquipmentWithLocation, WorkOrderWithRelations, MaintenanceRecordWithRelations, UserWithRole } from "@shared/schema";
 import { formatDistanceToNow, format } from "date-fns";
 
 const workOrderSchema = z.object({
@@ -64,12 +64,17 @@ type WorkOrderForm = z.infer<typeof workOrderSchema>;
 export default function EquipmentDetailPage() {
   const { id } = useParams<{ id: string }>();
   const [, setLocation] = useLocation();
-  const { user } = useAuth();
+  const { user, canCreateWorkOrders, isOperator, isAdmin, isManager } = useAuth();
   const { toast } = useToast();
   const [isDialogOpen, setIsDialogOpen] = useState(false);
 
   const { data: equipment, isLoading: equipmentLoading } = useQuery<EquipmentWithLocation>({
     queryKey: ["/api/equipment", id],
+  });
+  // If Operator, fetch list of equipment assigned to them and gate access
+  const { data: myAssignedEquipment } = useQuery<EquipmentWithLocation[] | null>({
+    queryKey: ["/api/operators", user?.userId ?? "me", "equipment"],
+    enabled: isOperator && !!user?.userId,
   });
 
   const { data: workOrders } = useQuery<WorkOrderWithRelations[]>({
@@ -80,8 +85,29 @@ export default function EquipmentDetailPage() {
     queryKey: ["/api/maintenance", { equipmentId: id }],
   });
 
-  const { data: users } = useQuery<User[]>({
+  const { data: users } = useQuery<UserWithRole[]>({
     queryKey: ["/api/users"],
+  });
+
+  const { data: assignedOperators, refetch: refetchAssignedOperators } = useQuery<UserWithRole[]>({
+    queryKey: ["/api/equipment", id, "operators"],
+    enabled: !!id && (isAdmin || isManager),
+  });
+
+  const assignOperatorMutation = useMutation({
+    mutationFn: (operatorUserId: number) => apiRequest("POST", `/api/equipment/${id}/operators`, { operatorUserId }),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["/api/equipment", id, "operators"] });
+      refetchAssignedOperators();
+    },
+  });
+
+  const removeOperatorMutation = useMutation({
+    mutationFn: (operatorUserId: number) => apiRequest("DELETE", `/api/equipment/${id}/operators/${operatorUserId}`),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["/api/equipment", id, "operators"] });
+      refetchAssignedOperators();
+    },
   });
 
   const form = useForm<WorkOrderForm>({
@@ -151,6 +177,24 @@ export default function EquipmentDetailPage() {
     );
   }
 
+  if (isOperator && myAssignedEquipment && !myAssignedEquipment.find((e) => e.equipmentId === Number(id))) {
+    return (
+      <div className="p-6">
+        <Button variant="ghost" className="mb-4" asChild>
+          <Link href="/equipment">
+            <ArrowLeft className="mr-2 h-4 w-4" />
+            Back to Equipment
+          </Link>
+        </Button>
+        <EmptyState
+          icon={ClipboardList}
+          title="Not authorized for this equipment"
+          description="This equipment is not assigned to you."
+        />
+      </div>
+    );
+  }
+
   return (
     <div className="p-6 space-y-6">
       <Button variant="ghost" className="mb-2" asChild data-testid="button-back">
@@ -175,6 +219,56 @@ export default function EquipmentDetailPage() {
             </p>
           </div>
         </div>
+        {(isAdmin || isManager) && (
+          <Card className="mt-4">
+            <CardHeader>
+              <CardTitle>Operator Assignments</CardTitle>
+              <CardDescription>Manage which operators can view this equipment</CardDescription>
+            </CardHeader>
+            <CardContent className="space-y-4">
+              <div className="flex gap-2 items-end">
+                <div className="flex-1">
+                  <Select
+                    onValueChange={(val) => {
+                      if (!val) return; 
+                      assignOperatorMutation.mutate(parseInt(val));
+                    }}
+                  >
+                    <SelectTrigger data-testid="select-assign-operator">
+                      <SelectValue placeholder="Select operator to assign" />
+                    </SelectTrigger>
+                    <SelectContent>
+                      {users?.filter(u => u.role?.name === "Operator" && !assignedOperators?.some(a => a.userId === u.userId)).map(u => (
+                        <SelectItem key={u.userId} value={u.userId.toString()}>{u.fullName}</SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                </div>
+              </div>
+              {assignedOperators && assignedOperators.length > 0 ? (
+                <div className="space-y-2">
+                  {assignedOperators.map(op => (
+                    <div key={op.userId} className="flex items-center justify-between p-2 border rounded" data-testid={`row-assigned-operator-${op.userId}`}> 
+                      <span>{op.fullName}</span>
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        onClick={() => removeOperatorMutation.mutate(op.userId)}
+                        disabled={removeOperatorMutation.isPending}
+                        data-testid={`button-remove-operator-${op.userId}`}
+                      >
+                        Remove
+                      </Button>
+                    </div>
+                  ))}
+                </div>
+              ) : (
+                <p className="text-sm text-muted-foreground">No operators assigned.</p>
+              )}
+            </CardContent>
+          </Card>
+        )}
+        {canCreateWorkOrders && (
         <Dialog open={isDialogOpen} onOpenChange={setIsDialogOpen}>
           <DialogTrigger asChild>
             <Button data-testid="button-create-workorder">
@@ -254,7 +348,7 @@ export default function EquipmentDetailPage() {
                             </SelectTrigger>
                           </FormControl>
                           <SelectContent>
-                            {users?.map((u) => (
+                            {users?.filter((u) => u.role?.name === "Technician").map((u) => (
                               <SelectItem key={u.userId} value={u.userId.toString()}>
                                 {u.fullName}
                               </SelectItem>
@@ -291,6 +385,7 @@ export default function EquipmentDetailPage() {
             </Form>
           </DialogContent>
         </Dialog>
+        )}
       </div>
 
       <Tabs defaultValue="details" className="space-y-4">

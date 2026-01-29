@@ -282,7 +282,22 @@
   .border.active-elevate:not(.no-active-interaction-elevate)::after,
   .border.hover-elevate-2:not(.no-hover-interaction-elevate)::after,
   .border.active-elevate-2:not(.no-active-interaction-elevate)::after,
-  .border.hover-elevate:not(.no-hover-interaction-elevate)::after {
-    inset: -1px;
-  }
+.border.hover-elevate:not(.no-hover-interaction-elevate)::after {
+  inset: -1px;
+}
+}
+
+.bg-gradient-brand {
+  background-image:
+    radial-gradient(1000px 400px at 0% 0%, hsl(var(--primary) / .25) 0%, transparent 60%),
+    radial-gradient(800px 300px at 100% 100%, hsl(var(--chart-2) / .25) 0%, transparent 60%),
+    linear-gradient(120deg, hsl(var(--primary)) 0%, hsl(260 91% 60%) 100%);
+}
+.bg-grid-overlay {
+  background-image:
+    linear-gradient(to bottom, rgba(255,255,255,.15), rgba(255,255,255,.15)),
+    linear-gradient(to right, rgba(255,255,255,.15), rgba(255,255,255,.15));
+  background-size: 1px 32px, 32px 1px;
+  background-repeat: repeat;
+  mix-blend-mode: overlay;
 }

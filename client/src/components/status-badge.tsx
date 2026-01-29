@@ -7,7 +7,7 @@ type WorkOrderStatus = "open" | "in_progress" | "closed";
 
 interface StatusBadgeProps {
   type: "equipment" | "priority" | "workorder";
-  value: string;
+  value?: string;
   className?: string;
 }
 
@@ -56,15 +56,16 @@ export function StatusBadge({ type, value, className }: StatusBadgeProps) {
   const getStyles = () => {
     switch (type) {
       case "equipment":
-        return getEquipmentStatusStyles(value as EquipmentStatus);
+        return value ? getEquipmentStatusStyles(value as EquipmentStatus) : "";
       case "priority":
-        return getPriorityStyles(value as WorkOrderPriority);
+        return value ? getPriorityStyles(value as WorkOrderPriority) : "";
       case "workorder":
-        return getWorkOrderStatusStyles(value as WorkOrderStatus);
+        return value ? getWorkOrderStatusStyles(value as WorkOrderStatus) : "";
     }
   };
 
-  const formatValue = (val: string) => {
+  const formatValue = (val?: string) => {
+    if (!val) return "Unknown";
     return val
       .split("_")
       .map((word) => word.charAt(0).toUpperCase() + word.slice(1))
@@ -79,7 +80,7 @@ export function StatusBadge({ type, value, className }: StatusBadgeProps) {
         getStyles(),
         className
       )}
-      data-testid={`badge-${type}-${value}`}
+      data-testid={`badge-${type}-${value ?? "unknown"}`}
     >
       {formatValue(value)}
     </Badge>
